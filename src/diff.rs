@@ -1,7 +1,7 @@
 use crate::counter::{FileStats, count_lines};
 use crate::walker::{FileEntry, WalkerConfig, walk_files};
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default)]
 pub struct DiffStats {
@@ -43,17 +43,22 @@ pub fn compute_diff(config1: &WalkerConfig, config2: &WalkerConfig, verbose: boo
     let files1 = walk_files(config1);
     let files2 = walk_files(config2);
 
-    let stats1 = collect_stats(&files1, verbose);
-    let stats2 = collect_stats(&files2, verbose);
+    let before = collect_stats(&files1, &config1.paths, verbose);
+    let after = collect_stats(&files2, &config2.paths, verbose);
+    let old_paths: HashSet<&Path> = before.iter().map(|f| f.relative.as_path()).collect();
+    let new_stats: HashMap<&Path, &FileStats> = after
+        .iter()
+        .map(|f| (f.relative.as_path(), &f.stats))
+        .collect();
 
     let mut by_language: HashMap<String, DiffStats> = HashMap::new();
     let mut totals = DiffStats::default();
 
     // Process files from set 1
-    for (path, (lang, stats)) in &stats1 {
-        let entry = by_language.entry(lang.clone()).or_default();
+    for ComparedFile { relative, stats } in &before {
+        let entry = by_language.entry(stats.language.clone()).or_default();
 
-        if let Some((_, stats2)) = stats2.get(path) {
+        if let Some(stats2) = new_stats.get(relative.as_path()) {
             if stats.code == stats2.code
                 && stats.comments == stats2.comments
                 && stats.blanks == stats2.blanks
@@ -71,9 +76,9 @@ pub fn compute_diff(config1: &WalkerConfig, config2: &WalkerConfig, verbose: boo
     }
 
     // Process files only in set 2 (added)
-    for (path, (lang, stats)) in &stats2 {
-        if !stats1.contains_key(path) {
-            let entry = by_language.entry(lang.clone()).or_default();
+    for ComparedFile { relative, stats } in &after {
+        if !old_paths.contains(relative.as_path()) {
+            let entry = by_language.entry(stats.language.clone()).or_default();
             entry.added.add(stats);
             totals.added.add(stats);
         }
@@ -85,18 +90,21 @@ pub fn compute_diff(config1: &WalkerConfig, config2: &WalkerConfig, verbose: boo
     }
 }
 
-fn collect_stats(files: &[FileEntry], verbose: bool) -> HashMap<PathBuf, (String, FileStats)> {
-    let mut result = HashMap::new();
+struct ComparedFile {
+    relative: PathBuf,
+    stats: FileStats,
+}
+
+fn collect_stats(files: &[FileEntry], roots: &[PathBuf], verbose: bool) -> Vec<ComparedFile> {
+    let mut result = Vec::new();
 
     for entry in files {
         match count_lines(&entry.path, entry.language) {
             Ok(stats) if stats.total() > 0 => {
-                let relative = entry
-                    .path
-                    .file_name()
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| entry.path.clone());
-                result.insert(relative, (entry.language.name.to_string(), stats));
+                result.push(ComparedFile {
+                    relative: path_below_root(&entry.path, roots),
+                    stats,
+                });
             }
             Err(e) if verbose => {
                 eprintln!("warning: {}: {}", entry.path.display(), e);
@@ -106,6 +114,18 @@ fn collect_stats(files: &[FileEntry], verbose: bool) -> HashMap<PathBuf, (String
     }
 
     result
+}
+
+/// The part of `path` that both sides of a comparison share.
+fn path_below_root(path: &Path, roots: &[PathBuf]) -> PathBuf {
+    let below = roots.iter().find_map(|root| path.strip_prefix(root).ok());
+    match below {
+        Some(relative) if relative.as_os_str().is_empty() => {
+            PathBuf::from(path.file_name().unwrap_or(path.as_os_str()))
+        }
+        Some(relative) => relative.to_path_buf(),
+        None => path.to_path_buf(),
+    }
 }
 
 pub fn render_diff(result: &DiffResult) {
