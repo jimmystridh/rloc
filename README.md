@@ -246,8 +246,8 @@ rloc --skip-uniqueness        # Count duplicates multiple times
 Extract code or comments from source files:
 
 ```bash
-rloc --strip-comments=stripped src/    # Output: *.stripped (code only)
-rloc --strip-code=comments src/        # Output: *.comments (comments only)
+rloc --strip-comments=stripped src/    # main.rs -> main.rs.stripped (code only)
+rloc --strip-code=comments src/        # main.rs -> main.rs.comments (comments only)
 ```
 
 ### Read File List
@@ -327,8 +327,8 @@ rloc --include-submodules     # Include files in git submodules
 | `--csv-delimiter <C>` | Custom CSV delimiter |
 | `--summary-cutoff <N>` | Aggregate languages with <N files |
 | `--sum-reports <FILE>` | Combine JSON report files |
-| `--strip-comments <EXT>` | Write code-only files with extension |
-| `--strip-code <EXT>` | Write comment-only files with extension |
+| `--strip-comments <EXT>` | Write code-only copies to `<file>.<EXT>` |
+| `--strip-code <EXT>` | Write comment-only copies to `<file>.<EXT>` |
 | `--show-total` | Add column with total lines |
 | `--by-percent` | Show percentages instead of counts |
 | `--hide-rate` | Don't show processing rate |

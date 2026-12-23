@@ -2,6 +2,7 @@ use crate::languages::Language;
 use std::fs::File;
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Read};
+use std::ops::Range;
 use std::path::Path;
 
 #[derive(Debug, Clone, Default)]
@@ -106,9 +107,20 @@ pub enum LineType {
     Blank,
 }
 
-#[allow(unused_assignments)]
 pub fn classify_line(line: &str, initial_state: State, lang: &Language) -> (State, LineType) {
+    scan_line(line, initial_state, lang, |_| {})
+}
+
+/// Classifies `line` and passes the byte range of each comment in it to `on_comment`.
+#[allow(unused_assignments)]
+pub(crate) fn scan_line(
+    line: &str,
+    initial_state: State,
+    lang: &Language,
+    mut on_comment: impl FnMut(Range<usize>),
+) -> (State, LineType) {
     let mut state = initial_state;
+    let mut comment_start = 0;
     let mut has_code = false;
     let mut has_comment = matches!(state, State::BlockComment { .. });
 
@@ -127,6 +139,7 @@ pub fn classify_line(line: &str, initial_state: State, lang: &Language) -> (Stat
                     && remaining.starts_with(block_start)
                 {
                     has_comment = true;
+                    comment_start = byte_idx;
                     state = State::BlockComment { depth: 1 };
                     for _ in 0..block_start.chars().count().saturating_sub(1) {
                         chars.next();
@@ -136,7 +149,7 @@ pub fn classify_line(line: &str, initial_state: State, lang: &Language) -> (Stat
 
                 for &line_comment in lang.line_comments {
                     if remaining.starts_with(line_comment) {
-                        has_comment = true;
+                        on_comment(byte_idx..line.len());
                         return (
                             State::Code,
                             if has_code {
@@ -170,6 +183,7 @@ pub fn classify_line(line: &str, initial_state: State, lang: &Language) -> (Stat
                 {
                     let new_depth = depth - 1;
                     if new_depth == 0 {
+                        on_comment(comment_start..byte_idx + block_end.len());
                         state = State::Code;
                     } else {
                         state = State::BlockComment { depth: new_depth };
@@ -204,8 +218,10 @@ pub fn classify_line(line: &str, initial_state: State, lang: &Language) -> (Stat
         }
     }
 
-    if matches!(state, State::String { .. }) {
-        state = State::Code;
+    match state {
+        State::String { .. } => state = State::Code,
+        State::BlockComment { .. } => on_comment(comment_start..line.len()),
+        State::Code => {}
     }
 
     let line_type = match (has_code, has_comment) {

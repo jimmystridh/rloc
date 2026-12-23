@@ -1,4 +1,5 @@
 use assert_cmd::Command;
+use predicates::prelude::*;
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -13,6 +14,10 @@ fn write(root: &Path, name: &str, content: &str) {
     fs::write(path, content).unwrap();
 }
 
+fn read(root: &Path, name: &str) -> String {
+    fs::read_to_string(root.join(name)).unwrap()
+}
+
 fn stdout(command: &mut Command) -> String {
     String::from_utf8(command.assert().success().get_output().stdout.clone()).unwrap()
 }
@@ -25,6 +30,81 @@ fn git(dir: &Path, args: &[&str]) {
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+#[test]
+fn stripping_into_the_source_extension_keeps_the_source() {
+    for option in ["--strip-comments", "--strip-code"] {
+        let temp = TempDir::new().unwrap();
+        let source = "// note\nfn main() {}\n";
+        write(temp.path(), "main.rs", source);
+
+        rloc()
+            .args([option, "rs"])
+            .arg(temp.path())
+            .assert()
+            .success();
+
+        assert_eq!(read(temp.path(), "main.rs"), source);
+        assert!(temp.path().join("main.rs.rs").exists());
+    }
+}
+
+#[test]
+fn stripping_never_overwrites_another_source_file() {
+    let temp = TempDir::new().unwrap();
+    write(temp.path(), "Makefile", "# note\nall:\n");
+    write(temp.path(), "Makefile.mk", "# other\nclean:\n");
+
+    rloc()
+        .args(["--strip-comments", "mk"])
+        .arg(temp.path())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("1 errors"));
+
+    assert_eq!(read(temp.path(), "Makefile.mk"), "# other\nclean:\n");
+}
+
+#[test]
+fn stripping_separates_code_from_comments() {
+    let temp = TempDir::new().unwrap();
+    write(
+        temp.path(),
+        "main.rs",
+        concat!(
+            "let url = \"http://example.com\"; // where\n",
+            "    let a = 1; /* one */ let b = 2;\n",
+            "/* starts\n",
+            "   ends */ let c = 3;\n",
+            "let plain = \"/* text */\";\n",
+        ),
+    );
+
+    rloc()
+        .args(["--strip-comments", "code"])
+        .arg(temp.path())
+        .assert()
+        .success();
+    rloc()
+        .args(["--strip-code", "notes"])
+        .arg(temp.path())
+        .assert()
+        .success();
+
+    assert_eq!(
+        read(temp.path(), "main.rs.code"),
+        concat!(
+            "let url = \"http://example.com\";\n",
+            "    let a = 1;  let b = 2;\n",
+            "    let c = 3;\n",
+            "let plain = \"/* text */\";\n",
+        )
+    );
+    assert_eq!(
+        read(temp.path(), "main.rs.notes"),
+        "// where\n/* one */\n/* starts\nends */\n"
+    );
 }
 
 fn tar_with(path: &Path, members: &[(&str, &str)]) {

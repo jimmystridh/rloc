@@ -6,6 +6,7 @@ use rloc::cli::Cli;
 use rloc::diff;
 use rloc::output::{OutputFormat, render, render_to_file};
 use rloc::strip::{self, StripMode};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
@@ -204,17 +205,19 @@ fn run_strip(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut processed = 0;
     let mut errors = 0;
+    let sources: HashSet<PathBuf> = files.iter().map(|entry| entry.path.clone()).collect();
 
     for entry in files {
-        match strip::strip_file(
-            &entry.path,
-            entry.language,
-            match mode {
-                StripMode::Comments => StripMode::Comments,
-                StripMode::Code => StripMode::Code,
-            },
-            ext,
-        ) {
+        let output = strip::stripped_path(&entry.path, ext);
+        let result = if sources.contains(&output) {
+            Err(io::Error::other(format!(
+                "{} is a source file",
+                output.display()
+            )))
+        } else {
+            strip::strip_file(&entry.path, entry.language, mode, ext)
+        };
+        match result {
             Ok(()) => {
                 processed += 1;
                 if cli.verbose > 0 {

@@ -1,12 +1,22 @@
-use crate::counter::{LineType, State, classify_line};
+use crate::counter::{State, scan_line};
 use crate::languages::Language;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::io::{BufRead, BufReader};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StripMode {
     Comments,
     Code,
+}
+
+/// Where `strip_file` writes: `<path>.<output_ext>`, so never over `path` itself.
+pub fn stripped_path(path: &Path, output_ext: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".");
+    name.push(output_ext);
+    PathBuf::from(name)
 }
 
 pub fn strip_file(
@@ -15,12 +25,12 @@ pub fn strip_file(
     mode: StripMode,
     output_ext: &str,
 ) -> std::io::Result<()> {
-    let file = File::open(path)?;
-    let reader = BufReader::new(file);
+    let stripped = strip(BufReader::new(File::open(path)?), language, mode)?;
+    std::fs::write(stripped_path(path, output_ext), stripped)
+}
 
-    let output_path = path.with_extension(output_ext);
-    let mut output = File::create(&output_path)?;
-
+fn strip(reader: impl BufRead, language: &Language, mode: StripMode) -> std::io::Result<String> {
+    let mut output = String::new();
     let mut state = State::Code;
 
     for line in reader.lines() {
@@ -28,57 +38,53 @@ pub fn strip_file(
         let trimmed = line.trim();
 
         if trimmed.is_empty() {
-            writeln!(output)?;
+            output.push('\n');
             continue;
         }
 
-        let (new_state, line_type) = classify_line(trimmed, state, language);
-        state = new_state;
+        let indent = line.len() - line.trim_start().len();
+        let mut comments = Vec::new();
+        (state, _) = scan_line(trimmed, state, language, |range| {
+            comments.push(range.start + indent..range.end + indent);
+        });
 
-        match mode {
-            StripMode::Comments => match line_type {
-                LineType::Code | LineType::Blank => writeln!(output, "{}", line)?,
-                LineType::Mixed => {
-                    if let Some(stripped) = strip_comment_from_line(&line, language) {
-                        writeln!(output, "{}", stripped)?;
-                    } else {
-                        writeln!(output, "{}", line)?;
-                    }
-                }
-                LineType::Comment => {}
-            },
-            StripMode::Code => match line_type {
-                LineType::Comment => writeln!(output, "{}", line)?,
-                LineType::Mixed => {
-                    if let Some(comment) = extract_comment_from_line(&line, language) {
-                        writeln!(output, "{}", comment)?;
-                    }
-                }
-                LineType::Code | LineType::Blank => {}
-            },
+        let kept = match mode {
+            StripMode::Comments => without(&line, &comments),
+            StripMode::Code => only(&line, &comments),
+        };
+        if !kept.trim().is_empty() {
+            output.push_str(&kept);
+            output.push('\n');
         }
     }
 
-    Ok(())
+    Ok(output)
 }
 
-fn strip_comment_from_line(line: &str, lang: &Language) -> Option<String> {
-    for &comment_start in lang.line_comments {
-        if let Some(pos) = line.find(comment_start) {
-            let before = &line[..pos];
-            if !before.trim().is_empty() {
-                return Some(before.trim_end().to_string());
-            }
-        }
+fn without(line: &str, comments: &[Range<usize>]) -> String {
+    let mut kept = String::new();
+    let mut from = 0;
+    for comment in comments {
+        kept.push_str(&line[from..comment.start]);
+        from = comment.end;
     }
-    None
+    kept.push_str(&line[from..]);
+
+    if comments.is_empty() {
+        kept
+    } else {
+        kept.trim_end().to_string()
+    }
 }
 
-fn extract_comment_from_line(line: &str, lang: &Language) -> Option<String> {
-    for &comment_start in lang.line_comments {
-        if let Some(pos) = line.find(comment_start) {
-            return Some(line[pos..].to_string());
-        }
+fn only(line: &str, comments: &[Range<usize>]) -> String {
+    let is_whole_line = comments.len() == 1 && comments[0].len() == line.trim().len();
+    if is_whole_line {
+        return line.to_string();
     }
-    None
+    comments
+        .iter()
+        .map(|comment| &line[comment.clone()])
+        .collect::<Vec<_>>()
+        .join(" ")
 }
