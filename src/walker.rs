@@ -96,17 +96,19 @@ pub fn walk_files(config: &WalkerConfig) -> Vec<FileEntry> {
         return walk_list_file(list_file, config);
     }
 
-    if let Some(VcsMode::Git) = config.vcs {
-        return walk_git_files(config);
+    let mut files = Vec::new();
+    for root in &config.paths {
+        let use_git = match config.vcs {
+            Some(VcsMode::Git) => true,
+            Some(VcsMode::Auto) => Path::new(".git").exists() || root.join(".git").exists(),
+            Some(VcsMode::None) | None => false,
+        };
+        match use_git.then(|| list_git_files(root, config)).flatten() {
+            Some(listed) => files.extend(listed),
+            None => walk_filesystem(root, config, &mut files),
+        }
     }
-
-    if let Some(VcsMode::Auto) = config.vcs
-        && Path::new(".git").exists()
-    {
-        return walk_git_files(config);
-    }
-
-    walk_filesystem(config)
+    filter_files(files, config)
 }
 
 fn walk_list_file(list_file: &Path, config: &WalkerConfig) -> Vec<FileEntry> {
@@ -124,61 +126,62 @@ fn walk_list_file(list_file: &Path, config: &WalkerConfig) -> Vec<FileEntry> {
     filter_files(files, config)
 }
 
-fn walk_git_files(config: &WalkerConfig) -> Vec<FileEntry> {
-    let mut args = vec!["ls-files", "--cached", "--others", "--exclude-standard"];
+/// The files below `root` that git tracks or would add, or `None` where git cannot tell.
+fn list_git_files(root: &Path, config: &WalkerConfig) -> Option<Vec<PathBuf>> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root).args([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ]);
     if config.include_submodules {
-        args.push("--recurse-submodules");
+        command.arg("--recurse-submodules");
     }
 
-    let output = Command::new("git").args(&args).output();
-
-    let files = match output {
-        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .map(PathBuf::from)
-            .collect::<Vec<_>>(),
-        _ => return walk_filesystem(config),
+    let output = command.output().ok().filter(|out| out.status.success())?;
+    let names = String::from_utf8_lossy(&output.stdout);
+    let below_root = |name: &str| {
+        if root == Path::new(".") {
+            PathBuf::from(name)
+        } else {
+            root.join(name)
+        }
     };
-
-    filter_files(files, config)
+    Some(names.split_terminator('\0').map(below_root).collect())
 }
 
-fn walk_filesystem(config: &WalkerConfig) -> Vec<FileEntry> {
-    let mut files = Vec::new();
+fn walk_filesystem(start_path: &Path, config: &WalkerConfig, files: &mut Vec<PathBuf>) {
+    let mut builder = WalkBuilder::new(start_path);
 
-    for start_path in &config.paths {
-        let mut builder = WalkBuilder::new(start_path);
+    builder
+        .hidden(!config.hidden)
+        .follow_links(config.follow_symlinks)
+        .git_ignore(!config.skip_gitignore)
+        .git_global(!config.skip_gitignore)
+        .git_exclude(!config.skip_gitignore);
 
-        builder
-            .hidden(!config.hidden)
-            .follow_links(config.follow_symlinks)
-            .git_ignore(!config.skip_gitignore)
-            .git_global(!config.skip_gitignore)
-            .git_exclude(!config.skip_gitignore);
-
-        if let Some(depth) = config.max_depth {
-            builder.max_depth(Some(depth));
-        }
-
-        let mut overrides = OverrideBuilder::new(start_path);
-
-        for dir in &config.exclude_dirs {
-            let _ = overrides.add(&format!("!**/{}/", dir));
-            let _ = overrides.add(&format!("!{}/", dir));
-        }
-
-        if let Ok(ovr) = overrides.build() {
-            builder.overrides(ovr);
-        }
-
-        for entry in builder.build().filter_map(Result::ok) {
-            if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
-                files.push(entry.into_path());
-            }
-        }
+    if let Some(depth) = config.max_depth {
+        builder.max_depth(Some(depth));
     }
 
-    filter_files(files, config)
+    let mut overrides = OverrideBuilder::new(start_path);
+
+    for dir in &config.exclude_dirs {
+        let _ = overrides.add(&format!("!**/{}/", dir));
+        let _ = overrides.add(&format!("!{}/", dir));
+    }
+
+    if let Ok(ovr) = overrides.build() {
+        builder.overrides(ovr);
+    }
+
+    for entry in builder.build().filter_map(Result::ok) {
+        if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
+            files.push(entry.into_path());
+        }
+    }
 }
 
 fn filter_files(files: Vec<PathBuf>, config: &WalkerConfig) -> Vec<FileEntry> {
