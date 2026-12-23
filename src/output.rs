@@ -85,20 +85,60 @@ pub enum SortBy {
 }
 
 pub fn render(summary: &Summary, config: &OutputConfig) -> io::Result<()> {
-    let mut stdout = io::stdout().lock();
+    render_as(summary, config, Target::Terminal, &mut io::stdout().lock())
+}
 
-    match config.format {
-        OutputFormat::Table => render_table(summary, config, &mut stdout),
-        OutputFormat::Json => render_json(summary, config, &mut stdout),
-        OutputFormat::Csv => render_csv(summary, config, &mut stdout),
-        OutputFormat::Yaml => render_yaml(summary, config, &mut stdout),
-        OutputFormat::Markdown => render_markdown(summary, config, &mut stdout),
-        OutputFormat::Sql => render_sql(summary, config, &mut stdout),
-        OutputFormat::Xml => render_xml(summary, config, &mut stdout),
+/// Writes the report without the colors and line wrapping meant for a terminal.
+pub fn render_to_file(
+    summary: &Summary,
+    config: &OutputConfig,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    render_as(summary, config, Target::File, out)
+}
+
+#[derive(Clone, Copy)]
+enum Target {
+    Terminal,
+    File,
+}
+
+impl Target {
+    fn new_table(self) -> Table {
+        let mut table = Table::new();
+        table
+            .load_preset(UTF8_FULL_CONDENSED)
+            .set_content_arrangement(ContentArrangement::Dynamic);
+        if let Target::File = self {
+            table.force_no_tty();
+        }
+        table
     }
 }
 
-fn render_table(summary: &Summary, config: &OutputConfig, out: &mut impl Write) -> io::Result<()> {
+fn render_as(
+    summary: &Summary,
+    config: &OutputConfig,
+    target: Target,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    match config.format {
+        OutputFormat::Table => render_table(summary, config, target, out),
+        OutputFormat::Json => render_json(summary, config, out),
+        OutputFormat::Csv => render_csv(summary, config, out),
+        OutputFormat::Yaml => render_yaml(summary, config, out),
+        OutputFormat::Markdown => render_markdown(summary, config, out),
+        OutputFormat::Sql => render_sql(summary, config, out),
+        OutputFormat::Xml => render_xml(summary, config, out),
+    }
+}
+
+fn render_table(
+    summary: &Summary,
+    config: &OutputConfig,
+    target: Target,
+    out: &mut impl Write,
+) -> io::Result<()> {
     if !config.hide_rate
         && let Some(elapsed) = summary.elapsed
     {
@@ -116,11 +156,11 @@ fn render_table(summary: &Summary, config: &OutputConfig, out: &mut impl Write) 
     }
 
     if config.by_file || config.by_file_by_lang {
-        render_by_file_table(summary, config, out)?;
+        render_by_file_table(summary, target, out)?;
     }
 
     if !config.by_file || config.by_file_by_lang {
-        render_language_table(summary, config, out)?;
+        render_language_table(summary, config, target, out)?;
     }
 
     Ok(())
@@ -129,12 +169,10 @@ fn render_table(summary: &Summary, config: &OutputConfig, out: &mut impl Write) 
 fn render_language_table(
     summary: &Summary,
     config: &OutputConfig,
+    target: Target,
     out: &mut impl Write,
 ) -> io::Result<()> {
-    let mut table = Table::new();
-    table
-        .load_preset(UTF8_FULL_CONDENSED)
-        .set_content_arrangement(ContentArrangement::Dynamic);
+    let mut table = target.new_table();
 
     let mut headers = vec![
         Cell::new("Language").add_attribute(Attribute::Bold),
@@ -235,15 +273,8 @@ fn render_language_table(
     Ok(())
 }
 
-fn render_by_file_table(
-    summary: &Summary,
-    _config: &OutputConfig,
-    out: &mut impl Write,
-) -> io::Result<()> {
-    let mut table = Table::new();
-    table
-        .load_preset(UTF8_FULL_CONDENSED)
-        .set_content_arrangement(ContentArrangement::Dynamic);
+fn render_by_file_table(summary: &Summary, target: Target, out: &mut impl Write) -> io::Result<()> {
+    let mut table = target.new_table();
 
     table.set_header(vec![
         Cell::new("File").add_attribute(Attribute::Bold),

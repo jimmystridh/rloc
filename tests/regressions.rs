@@ -155,3 +155,33 @@ fn git_mode_lists_the_given_folder() {
         assert!(csv.contains("SUM,2,0,0,3"), "{mode}: {csv}");
     }
 }
+
+#[test]
+fn report_file_holds_what_the_terminal_would_show() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    write(&source, "main.rs", "fn main() {}\n");
+    write(&source, "lib.py", "x = 1\ny = 2\n");
+    let report = temp.path().join("report");
+
+    for options in [
+        vec!["--hide-rate", "--by-file"],
+        vec!["--hide-rate", "--show-total", "--sort", "language"],
+        vec!["--hide-rate", "--by-percent"],
+        vec!["--csv", "--csv-delimiter", ";"],
+        vec!["--csv", "--summary-cutoff", "2"],
+        vec!["--sql", "--by-file"],
+        vec!["--md", "--hide-rate", "--show-total"],
+    ] {
+        let shown = stdout(rloc().args(&options).args(["--threads", "1"]).arg(&source));
+        rloc()
+            .args(&options)
+            .args(["--threads", "1", "--out"])
+            .arg(&report)
+            .arg(&source)
+            .assert()
+            .success()
+            .stdout("");
+        assert_eq!(fs::read_to_string(&report).unwrap(), shown, "{options:?}");
+    }
+}

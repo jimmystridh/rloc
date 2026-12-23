@@ -4,7 +4,7 @@ use indicatif::{ParallelProgressIterator, ProgressBar, ProgressStyle};
 use rayon::prelude::*;
 use rloc::cli::Cli;
 use rloc::diff;
-use rloc::output::{self, OutputFormat, render};
+use rloc::output::{OutputFormat, render, render_to_file};
 use rloc::strip::{self, StripMode};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -144,189 +144,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(output_path) = cli.output_path() {
         let file = File::create(output_path)?;
         let mut writer = BufWriter::new(file);
-        render_to_writer(&summary, &output_config, &mut writer)?;
+        render_to_file(&summary, &output_config, &mut writer)?;
         writer.flush()?;
     } else {
         render(&summary, &output_config)?;
     }
 
     Ok(())
-}
-
-fn render_to_writer(
-    summary: &rloc::stats::Summary,
-    config: &output::OutputConfig,
-    out: &mut impl Write,
-) -> io::Result<()> {
-    match config.format {
-        OutputFormat::Table => {
-            if !config.hide_rate
-                && let Some(elapsed) = summary.elapsed
-            {
-                writeln!(out)?;
-                write!(
-                    out,
-                    "{} files processed in {:.3}s",
-                    summary.total_files,
-                    elapsed.as_secs_f64()
-                )?;
-                if let (Some(fps), Some(lps)) =
-                    (summary.files_per_second(), summary.lines_per_second())
-                {
-                    write!(out, " ({:.0} files/s, {:.0} lines/s)", fps, lps)?;
-                }
-                writeln!(out)?;
-            }
-
-            writeln!(out)?;
-            writeln!(out, "Language       Files    Blank  Comment     Code")?;
-            writeln!(out, "─────────────────────────────────────────────────")?;
-
-            for lang in &summary.languages {
-                writeln!(
-                    out,
-                    "{:<14} {:>5} {:>8} {:>8} {:>8}",
-                    lang.name, lang.files, lang.blanks, lang.comments, lang.code
-                )?;
-            }
-
-            writeln!(out, "─────────────────────────────────────────────────")?;
-            writeln!(
-                out,
-                "{:<14} {:>5} {:>8} {:>8} {:>8}",
-                "SUM",
-                summary.total_files,
-                summary.total_blanks,
-                summary.total_comments,
-                summary.total_code
-            )?;
-            Ok(())
-        }
-        OutputFormat::Json => {
-            let output = rloc::stats::JsonOutput::from(summary);
-            let json = serde_json::to_string_pretty(&output).map_err(io::Error::other)?;
-            writeln!(out, "{}", json)
-        }
-        OutputFormat::Csv => {
-            let mut writer = csv::Writer::from_writer(out);
-            writer.write_record(["Language", "Files", "Blank", "Comment", "Code"])?;
-            for lang in &summary.languages {
-                writer.write_record([
-                    &lang.name,
-                    &lang.files.to_string(),
-                    &lang.blanks.to_string(),
-                    &lang.comments.to_string(),
-                    &lang.code.to_string(),
-                ])?;
-            }
-            writer.write_record([
-                "SUM",
-                &summary.total_files.to_string(),
-                &summary.total_blanks.to_string(),
-                &summary.total_comments.to_string(),
-                &summary.total_code.to_string(),
-            ])?;
-            writer.flush()?;
-            Ok(())
-        }
-        OutputFormat::Yaml => {
-            let output = rloc::stats::JsonOutput::from(summary);
-            let yaml = serde_yaml_ng::to_string(&output).map_err(io::Error::other)?;
-            write!(out, "{}", yaml)
-        }
-        OutputFormat::Markdown => {
-            writeln!(out, "| Language | Files | Blank | Comment | Code |")?;
-            writeln!(out, "|----------|------:|------:|--------:|-----:|")?;
-            for lang in &summary.languages {
-                writeln!(
-                    out,
-                    "| {} | {} | {} | {} | {} |",
-                    lang.name, lang.files, lang.blanks, lang.comments, lang.code
-                )?;
-            }
-            writeln!(
-                out,
-                "| **SUM** | **{}** | **{}** | **{}** | **{}** |",
-                summary.total_files,
-                summary.total_blanks,
-                summary.total_comments,
-                summary.total_code
-            )
-        }
-        OutputFormat::Sql => {
-            writeln!(out, "CREATE TABLE t (")?;
-            writeln!(out, "    Language TEXT,")?;
-            writeln!(out, "    nFiles INTEGER,")?;
-            writeln!(out, "    nBlank INTEGER,")?;
-            writeln!(out, "    nComment INTEGER,")?;
-            writeln!(out, "    nCode INTEGER")?;
-            writeln!(out, ");")?;
-            writeln!(out)?;
-
-            for lang in &summary.languages {
-                writeln!(
-                    out,
-                    "INSERT INTO t VALUES ('{}', {}, {}, {}, {});",
-                    lang.name.replace('\'', "''"),
-                    lang.files,
-                    lang.blanks,
-                    lang.comments,
-                    lang.code
-                )?;
-            }
-
-            writeln!(
-                out,
-                "INSERT INTO t VALUES ('SUM', {}, {}, {}, {});",
-                summary.total_files,
-                summary.total_blanks,
-                summary.total_comments,
-                summary.total_code
-            )
-        }
-        OutputFormat::Xml => {
-            writeln!(out, r#"<?xml version="1.0" encoding="UTF-8"?>"#)?;
-            writeln!(out, "<results>")?;
-
-            if let Some(elapsed) = summary.elapsed {
-                writeln!(out, "  <header>")?;
-                writeln!(out, "    <n_files>{}</n_files>", summary.total_files)?;
-                writeln!(out, "    <n_lines>{}</n_lines>", summary.total_lines())?;
-                writeln!(
-                    out,
-                    "    <elapsed_seconds>{:.3}</elapsed_seconds>",
-                    elapsed.as_secs_f64()
-                )?;
-                writeln!(out, "  </header>")?;
-            }
-
-            writeln!(out, "  <languages>")?;
-            for lang in &summary.languages {
-                let escaped_name = lang
-                    .name
-                    .replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;")
-                    .replace('"', "&quot;");
-                writeln!(out, "    <language name=\"{}\">", escaped_name)?;
-                writeln!(out, "      <files>{}</files>", lang.files)?;
-                writeln!(out, "      <blank>{}</blank>", lang.blanks)?;
-                writeln!(out, "      <comment>{}</comment>", lang.comments)?;
-                writeln!(out, "      <code>{}</code>", lang.code)?;
-                writeln!(out, "    </language>")?;
-            }
-            writeln!(out, "  </languages>")?;
-
-            writeln!(out, "  <total>")?;
-            writeln!(out, "    <files>{}</files>", summary.total_files)?;
-            writeln!(out, "    <blank>{}</blank>", summary.total_blanks)?;
-            writeln!(out, "    <comment>{}</comment>", summary.total_comments)?;
-            writeln!(out, "    <code>{}</code>", summary.total_code)?;
-            writeln!(out, "  </total>")?;
-
-            writeln!(out, "</results>")
-        }
-    }
 }
 
 /// A folder for unpacked archives that is gone when this value is.
