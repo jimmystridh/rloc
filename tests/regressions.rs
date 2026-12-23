@@ -27,6 +27,83 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(status.success());
 }
 
+fn tar_with(path: &Path, members: &[(&str, &str)]) {
+    let mut builder = tar::Builder::new(fs::File::create(path).unwrap());
+    for (name, content) in members {
+        let mut header = tar::Header::new_old();
+        header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append(&header, content.as_bytes()).unwrap();
+    }
+    builder.finish().unwrap();
+}
+
+#[test]
+fn archive_members_stay_inside_the_extraction_folder() {
+    let temp = TempDir::new().unwrap();
+    let scratch = temp.path().join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let archive = temp.path().join("crafted.tar");
+    tar_with(
+        &archive,
+        &[
+            ("../../../escaped.rs", "fn escaped() {}\n"),
+            ("src/main.rs", "fn main() {}\n"),
+        ],
+    );
+
+    let csv = stdout(
+        rloc()
+            .env("TMPDIR", &scratch)
+            .args(["--extract-archives", "--csv"])
+            .arg(&archive),
+    );
+
+    assert!(!temp.path().join("escaped.rs").exists());
+    assert!(csv.contains("Rust,1,0,0,1"), "{csv}");
+}
+
+#[test]
+fn extraction_folder_is_removed_even_without_source_files() {
+    let temp = TempDir::new().unwrap();
+    let scratch = temp.path().join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let archive = temp.path().join("notes.tar");
+    tar_with(&archive, &[("picture.xyz", "nothing to count")]);
+
+    rloc()
+        .env("TMPDIR", &scratch)
+        .arg("--extract-archives")
+        .arg(&archive)
+        .assert()
+        .success();
+
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+}
+
+#[test]
+fn archives_with_the_same_name_are_both_counted() {
+    let temp = TempDir::new().unwrap();
+    for (folder, body) in [("a", "fn a() {}\n"), ("b", "fn b() {}\nfn c() {}\n")] {
+        fs::create_dir(temp.path().join(folder)).unwrap();
+        tar_with(
+            &temp.path().join(folder).join("src.tar"),
+            &[("lib.rs", body)],
+        );
+    }
+
+    let csv = stdout(
+        rloc()
+            .args(["--extract-archives", "--csv"])
+            .arg(temp.path().join("a/src.tar"))
+            .arg(temp.path().join("b/src.tar")),
+    );
+
+    assert!(csv.contains("Rust,2,0,0,3"), "{csv}");
+}
+
 #[test]
 fn diff_matches_files_by_path_below_the_root() {
     let temp = TempDir::new().unwrap();

@@ -8,6 +8,7 @@ use rloc::output::{self, OutputFormat, render};
 use rloc::strip::{self, StripMode};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -62,14 +63,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let start = Instant::now();
 
-    let temp_dir = if cli.extract_archives {
-        let temp = std::env::temp_dir().join(format!("rloc-{}", std::process::id()));
-        std::fs::create_dir_all(&temp)?;
+    let _extracted = if cli.extract_archives {
+        let folder = ExtractionFolder::create()?;
 
         let mut extra_paths = Vec::new();
-        for path in &walker_config.paths {
+        for (i, path) in walker_config.paths.iter().enumerate() {
             if path.is_file() && rloc::archive::is_archive(path) {
-                let archive_dest = temp.join(path.file_stem().unwrap_or_default());
+                let archive_dest = folder
+                    .0
+                    .join(i.to_string())
+                    .join(path.file_stem().unwrap_or_default());
                 std::fs::create_dir_all(&archive_dest)?;
                 if rloc::archive::extract_archive(path, &archive_dest).is_ok() {
                     extra_paths.push(archive_dest);
@@ -78,7 +81,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         walker_config.paths.extend(extra_paths);
-        Some(temp)
+        Some(folder)
     } else {
         None
     };
@@ -145,10 +148,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         writer.flush()?;
     } else {
         render(&summary, &output_config)?;
-    }
-
-    if let Some(temp) = temp_dir {
-        let _ = std::fs::remove_dir_all(temp);
     }
 
     Ok(())
@@ -327,6 +326,23 @@ fn render_to_writer(
 
             writeln!(out, "</results>")
         }
+    }
+}
+
+/// A folder for unpacked archives that is gone when this value is.
+struct ExtractionFolder(PathBuf);
+
+impl ExtractionFolder {
+    fn create() -> io::Result<Self> {
+        let path = std::env::temp_dir().join(format!("rloc-{}", std::process::id()));
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for ExtractionFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

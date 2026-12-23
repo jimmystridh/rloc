@@ -1,7 +1,7 @@
 use flate2::read::GzDecoder;
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use tar::Archive as TarArchive;
 use zip::ZipArchive;
 
@@ -76,19 +76,25 @@ fn extract_tar_from_reader<R: Read>(reader: R, dest: &Path) -> io::Result<Vec<Pa
 
     for entry in archive.entries()? {
         let mut entry = entry?;
-        let path = entry.path()?;
-        let outpath = dest.join(&path);
+        let kind = entry.header().entry_type();
+        if !kind.is_dir() && !kind.is_file() {
+            continue;
+        }
 
-        if entry.header().entry_type().is_dir() {
-            std::fs::create_dir_all(&outpath)?;
-        } else if entry.header().entry_type().is_file() {
-            if let Some(parent) = outpath.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            entry.unpack(&outpath)?;
-            extracted.push(outpath);
+        let path = below(dest, &entry.path()?);
+        let stayed_inside = entry.unpack_in(dest)?;
+        if stayed_inside && kind.is_file() {
+            extracted.push(path);
         }
     }
 
     Ok(extracted)
+}
+
+/// Where `unpack_in` puts `member`: it drops a leading `/` and refuses any `..`.
+fn below(dest: &Path, member: &Path) -> PathBuf {
+    let inside = member
+        .components()
+        .filter(|part| matches!(part, Component::Normal(_)));
+    dest.join(inside.collect::<PathBuf>())
 }
