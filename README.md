@@ -48,7 +48,7 @@ cargo install rloc
 
 ```toml
 [dependencies]
-rloc = { version = "0.1", default-features = false }
+rloc = { version = "0.3", default-features = false }
 ```
 
 ### Examples

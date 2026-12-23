@@ -1,12 +1,12 @@
 [package]
 name = "rloc"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 authors = ["JS"]
 description = "A fast, modern Rust implementation of cloc (Count Lines of Code)"
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/js/rloc"
+repository = "https://github.com/jimmystridh/rloc"
 keywords = ["cloc", "loc", "lines-of-code", "code-metrics", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 rust-version = "1.88"
