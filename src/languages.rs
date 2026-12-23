@@ -152,6 +152,7 @@ pub static LANGUAGES: phf::Map<&'static str, Language> = phf_map! {
         raw_string_start: None,
         raw_string_end: None,
     },
+    "Blood" => Language::new("Blood").with_line_comments(&["//"]),
     "Odin" => Language::c_style("Odin").with_nested_comments(),
     "V" => Language::c_style("V"),
     "Nim" => Language {
@@ -820,6 +821,9 @@ pub static EXTENSION_MAP: phf::Map<&'static str, &'static str> = phf_map! {
 
     // Zig
     "zig" => "Zig",
+
+    // Blood
+    "blood" => "Blood",
 
     // Odin
     "odin" => "Odin",

@@ -265,3 +265,28 @@ fn report_file_holds_what_the_terminal_would_show() {
         assert_eq!(fs::read_to_string(&report).unwrap(), shown, "{options:?}");
     }
 }
+
+#[test]
+fn blood_source_is_counted() {
+    let temp = TempDir::new().unwrap();
+    write(
+        temp.path(),
+        "main.blood",
+        concat!(
+            "/// Prints a link.\n",
+            "namespace app\n",
+            "\n",
+            "pub fn main() needs { std.sys.Stdio } {\n",
+            "    // where to go\n",
+            "    let quote = '\"' // not a string\n",
+            "    std.sys.Stdio.println(\"http://blood-lang.org\")\n",
+            "}\n",
+            "const CSS: str = \"\"\"\n",
+            "    /* not a comment\n",
+            "    \"\"\"\n",
+        ),
+    );
+
+    let csv = stdout(rloc().arg("--csv").arg(temp.path()));
+    assert!(csv.contains("Blood,1,1,2,8"), "{csv}");
+}
